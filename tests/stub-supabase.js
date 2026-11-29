@@ -26,6 +26,8 @@
   const deep = (a,b)=> (a&&b&&typeof a==='object'&&typeof b==='object'&&!Array.isArray(a)&&!Array.isArray(b))
     ? Object.keys({...a,...b}).reduce((o,k)=>(o[k]= k in b ? (k in a ? deep(a[k],b[k]) : b[k]) : a[k], o),{}) : b;
   const hex = () => Math.random().toString(16).slice(2, 14);
+  const thRole = (sid, pid) => { const d = rows.find(r => r.collection==='sessions' && r.id===sid); if (!d || !(d.data.traineeIds||[]).includes(pid)) return null;
+    if (d.data.coachId===uid()) return 'coach'; const tr = rows.find(r => r.collection==='trainees' && r.id===pid); return tr && tr.data.linkedUserId===uid() ? 'player' : null; };
   const subsMgr = o => { if (sys() || isAdmin(o)) return true; const st = (T.orgs.find(x => x.id===o)||{}).settings || {}; return st.defaultCoach===uid() && st.defaultCoachManagesSubs===true; };
   function usage(pid){ const today = new Date().toISOString().slice(0,10), subs = (T.subs||[]).filter(x => x.player===pid).sort((x,y) => (x.start>y.start?1:-1));
     const pk = subs.map(x => ({ id:x.id, org_id:x.org, coach_id:x.coach, coach_name:name(x.coach), org_name:(T.orgs.find(o => o.id===x.org)||{}).name, kind:x.kind, sessions:+x.sessions, start_date:x.start, end_date:x.end||null,
@@ -202,6 +204,15 @@
       const m = new Date().toISOString().slice(0,7), mine = pk.filter(p => (p.created_at||'').startsWith(m)); const by = {};
       mine.forEach(p => { by[p.coach_id] = by[p.coach_id] || { coach_id:p.coach_id, coach_name:p.coach_name, total:0 }; by[p.coach_id].total += +p.price || 0; });
       return ok({ packages:pk, unpackaged:un, revenue:{ month:m, total:mine.reduce((t,p) => t + (+p.price||0), 0), byCoach:Object.values(by) } }); },
+    // session messages (simplified version of migration 0026)
+    session_thread: a => { const r = thRole(a.p_session, a.p_player); if (!r) return { data:null, error:{ message:"You can't see this conversation" } };
+      return ok((T.msgs||[]).filter(m => m.session_id===a.p_session && m.player_id===a.p_player).map(m => ({ ...m, mine: m.sender===uid(), sender_name: name(m.sender) }))); },
+    send_session_message: a => { const r = thRole(a.p_session, a.p_player); if (!r) return { data:null, error:{ message:"You can't write in this conversation" } };
+      const b = String(a.p_body||'').trim(); if (!b) return { data:null, error:{ message:'Write a message first' } }; T.msgs = T.msgs||[];
+      const m = { id: T.msgs.length+1, session_id:a.p_session, player_id:a.p_player, sender:uid(), from_coach: r==='coach', body:b, created_at:new Date().toISOString(), read_at:null }; T.msgs.push(m); return ok(m.id); },
+    mark_thread_read: a => { const r = thRole(a.p_session, a.p_player); let n = 0; (T.msgs||[]).forEach(m => { if (r && m.session_id===a.p_session && m.player_id===a.p_player && !m.read_at && m.from_coach===(r==='player')) { m.read_at = new Date().toISOString(); n++; } }); return ok(n); },
+    my_threads: () => { const g = {}; (T.msgs||[]).forEach(m => { const r = thRole(m.session_id, m.player_id); if (!r) return; const k = m.session_id+'|'+m.player_id;
+        g[k] = g[k] || { session:m.session_id, player:m.player_id, total:0, unread:0 }; g[k].total++; if (!m.read_at && m.from_coach===(r==='player')) g[k].unread++; }); return ok(Object.values(g)); },
     my_player_order: () => ok(T.playerOrder||{}),
     set_player_order: a => { T.playerOrder = { ...(T.playerOrder||{}) }; if ((a.p_ids||[]).length) T.playerOrder[a.p_org] = a.p_ids; else delete T.playerOrder[a.p_org]; return ok(null); },
     touch_last_seen: () => { T.touched = (T.touched || 0) + 1; return ok(null); },

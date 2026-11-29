@@ -314,6 +314,32 @@ const shared = () => {
     if (await pg.locator('#mk-on').isVisible()) throw new Error('make-up offered to ineligible player');
     await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(500);
     const r = await pg.evaluate(() => window.__STUB__.docs.find(d => d.collection === 'requests').data); if (r.status !== 'approved' || r.charged !== true) throw new Error('request ' + JSON.stringify(r)); });
+  // ---- session messages ----
+  const MSGS = (o = {}) => ({ collection: 'sessions', id: 'cs1', data: { id: 'cs1', date: '2030-01-08', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id, ...o } });
+  const asPlayerMsg = (extra = [], msgs = []) => { const w = shared(); w.user = PLAYER; w.docs.find(d => d.id === 't1' && d.collection === 'trainees').data.linkedUserId = PLAYER.id; w.docs.push(...extra); w.msgs = msgs; return w; };
+  await run('msg-player-sends', asPlayerMsg([MSGS()]), async pg => {
+    await pg.waitForSelector('[data-act="pChat"]'); const b = await pg.$('[data-act="pChat"][data-sid="x1"]') || await pg.$('[data-act="pChat"]');
+    const sid = await b.getAttribute('data-sid'); await b.click(); await pg.waitForSelector('.sheet [data-chatin]');
+    if (!/No messages yet/.test(await pg.textContent('.sheet'))) throw new Error('empty thread text');
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(200); if (!/Write a message first/.test(await pg.textContent('.sheet'))) throw new Error('empty message accepted');
+    await pg.fill('.sheet [data-chatin]', 'Can we work on the bandeja?'); await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(500);
+    const m = await pg.evaluate(() => window.__STUB__.msgs); if (!m.length || m[0].body !== 'Can we work on the bandeja?' || m[0].player_id !== 't1' || m[0].session_id !== sid || m[0].from_coach) throw new Error('message ' + JSON.stringify(m));
+    if (!(await pg.isVisible('.sheet'))) throw new Error('sheet closed after sending');
+    if (!(await pg.textContent('.sheet .thread')).includes('bandeja')) throw new Error('message not shown in thread'); });
+  await run('msg-coach-badge-and-reply', asCoachA({ linked: true, extra: [MSGS()] }), async pg => {
+    await pg.evaluate(() => { window.__STUB__.msgs = [{ id: 1, session_id: 'cs1', player_id: 't1', sender: '22222222-2222-4222-8222-222222222222', from_coach: false, body: 'Can we work on the bandeja?', created_at: new Date().toISOString(), read_at: null }]; });
+    await pg.evaluate(() => { location.hash = 'trainee-t1'; }); await pg.waitForTimeout(300); await pg.evaluate(() => { location.hash = 'session-cs1'; });
+    await pg.waitForSelector('[data-chatform]'); await pg.waitForTimeout(500);
+    if (!(await pg.textContent('[data-thread]')).includes('bandeja')) throw new Error('thread not shown');
+    if (!(await pg.evaluate(() => window.__STUB__.msgs[0].read_at))) throw new Error('not marked read');
+    await pg.fill('[data-chatform] textarea', 'Sure, come early.'); await pg.click('[data-chatform] button'); await pg.waitForTimeout(500);
+    const m = await pg.evaluate(() => window.__STUB__.msgs); if (m.length !== 2 || !m[1].from_coach || m[1].body !== 'Sure, come early.') throw new Error('reply ' + JSON.stringify(m));
+    if (!(await pg.textContent('[data-thread]')).includes('come early')) throw new Error('reply not shown'); }, '#week');
+  await run('msg-coach-unread-badge', (() => { const w = asCoachA({ linked: true, extra: [MSGS({ date: new Date().toISOString().slice(0, 10), time: '23:30' })] });
+      w.msgs = [{ id: 1, session_id: 'cs1', player_id: 't1', sender: '22222222-2222-4222-8222-222222222222', from_coach: false, body: 'hi', created_at: new Date().toISOString(), read_at: null }]; return w; })(), async pg => {
+    await pg.waitForTimeout(800); const tx = await text(pg); if (!/New message/.test(tx)) throw new Error('no unread badge'); }, '#week');
+  await run('msg-other-coach-no-section', asCoachA({ linked: true, extra: [MSGS({ coachId: COACH_B.id })] }), async pg => {
+    await pg.waitForTimeout(600); if (await pg.locator('[data-chatform]').count()) throw new Error('other coach session shows conversation'); }, '#session-cs1');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');
