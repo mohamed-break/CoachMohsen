@@ -340,6 +340,30 @@ const shared = () => {
     await pg.waitForTimeout(800); const tx = await text(pg); if (!/New message/.test(tx)) throw new Error('no unread badge'); }, '#week');
   await run('msg-other-coach-no-section', asCoachA({ linked: true, extra: [MSGS({ coachId: COACH_B.id })] }), async pg => {
     await pg.waitForTimeout(600); if (await pg.locator('[data-chatform]').count()) throw new Error('other coach session shows conversation'); }, '#session-cs1');
+  // ---- allocating sessions to a package ----
+  const ALS = (id, d, st) => ({ collection: 'sessions', id, data: { id, date: d, time: '18:00', duration: 60, status: st || 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id, activities: [] } });
+  const allocWorld = (coach) => { const ex = { extra: [ALS('al1', '2030-01-02'), ALS('al2', '2030-01-20'), ALS('al3', '2030-01-25'), ALS('al4', '2030-02-01')] };
+    const w = withSubs(coach ? asCoachA(ex) : asOwner(ex));
+    w.docs = w.docs.filter(d => d.collection !== 'sessions' || /^al/.test(d.id));
+    w.subs = [{ ...SUB1, start: '2030-01-01', end: '2030-01-10', sessions: 3 }]; return w; };
+  await run('alloc-sessions', allocWorld(), async pg => {
+    await pg.waitForSelector('.subcard'); const btn = await pg.$('[data-act="pkAlloc"]'); if (!btn) throw new Error('no allocate button');
+    if (!/\(2\)/.test(await pg.textContent('.subcard [data-act="pkAlloc"]'))) throw new Error('count on button');
+    await pg.click('.subcard [data-act="pkAlloc"]'); await pg.waitForSelector('.sheet input[name="al"]');
+    const st = await pg.evaluate(() => [...document.querySelectorAll('.sheet input[name="al"]')].map(b => [b.value, b.checked, b.disabled]));
+    if (st.length !== 3 || !st[0][1] || !st[1][1] || st[2][1] || !st[2][2]) throw new Error('selection ' + JSON.stringify(st));
+    if (await pg.isHidden('#al-ext-box')) throw new Error('extend option hidden');
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(500);
+    const r = await pg.evaluate(() => ({ a: window.__STUB__.lastAlloc, end: window.__STUB__.subs[0].end }));
+    if (!r.a || r.a.sessions.join() !== 'al2,al3' || !r.a.extend || r.end !== '2030-01-25') throw new Error('allocation ' + JSON.stringify(r));
+    await pg.waitForTimeout(300); const tx = await text(pg); if (!/1 session without a package/.test(tx)) throw new Error('notice not updated');
+    if (await pg.$('.subcard [data-act="pkAlloc"]')) throw new Error('button still shown when package is full'); }, '#trainee-t1');
+  await run('alloc-release', (() => { const w = allocWorld(); w.alloc = { 'al2|t1': 'sub1' }; return w; })(), async pg => {
+    await pg.waitForSelector('[data-act="pkAlloc"]'); await pg.click('.notice [data-act="pkAlloc"]'); await pg.waitForSelector('[data-act="pkRelease"]');
+    await pg.click('[data-act="pkRelease"]'); await pg.waitForTimeout(500);
+    if (await pg.evaluate(() => (window.__STUB__.alloc || {})['al2|t1'])) throw new Error('not released'); }, '#trainee-t1');
+  await run('alloc-coach-no-button', allocWorld(true), async pg => {
+    await pg.waitForTimeout(900); if (await pg.$('[data-act="pkAlloc"]')) throw new Error('coach without permission sees allocate'); }, '#trainee-t1');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');

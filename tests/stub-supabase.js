@@ -33,16 +33,18 @@
     const pk = subs.map(x => ({ id:x.id, org_id:x.org, coach_id:x.coach, coach_name:name(x.coach), org_name:(T.orgs.find(o => o.id===x.org)||{}).name, kind:x.kind, sessions:+x.sessions, start_date:x.start, end_date:x.end||null,
       list_price:x.listPrice===''?null:+x.listPrice, price:+x.price, price_reason:x.reason||'', pay_status:x.payStatus, paid_amount:x.paid===''?null:+x.paid, pay_method:x.method, notes:x.notes||'',
       created_at:x.created_at||new Date().toISOString(), created_by_name:name(x.created_by), used:0, booked:0, charged:0 }));
-    const un = {};
+    const un = {}, allocated = [];
     rows.filter(r => r.collection==='sessions' && (r.data.traineeIds||[]).includes(pid) && r.data.status!=='cancelled' && !(r.data.excused||[]).includes(pid))
-      .sort((x,y) => ((x.data.date+x.data.time) > (y.data.date+y.data.time) ? 1 : -1)).forEach(r => { const d = r.data, past = d.status==='done' || d.date < today;
-        const p = pk.find(p => p.coach_id===d.coachId && p.org_id===d.clubId && p.used+p.booked < p.sessions && (!p.end_date || d.date <= p.end_date));
+      .sort((x,y) => { const ax = !!(T.alloc||{})[x.id+'|'+pid], ay = !!(T.alloc||{})[y.id+'|'+pid]; if (ax !== ay) return ax ? -1 : 1; return (x.data.date+x.data.time) > (y.data.date+y.data.time) ? 1 : -1; }).forEach(r => { const d = r.data, past = d.status==='done' || d.date < today;
+        const al = (T.alloc||{})[r.id+'|'+pid];
+        const p = al ? pk.find(p => p.id===al) : pk.find(p => p.coach_id===d.coachId && p.org_id===d.clubId && p.used+p.booked < p.sessions && (!p.end_date || d.date <= p.end_date));
+        if (p && al) allocated.push({ session:r.id, package:al });
         if (p) { if (past) p.used++; else p.booked++; }
-        else { const k = d.clubId+'|'+d.coachId; un[k] = un[k] || { org_id:d.clubId, coach_id:d.coachId, coach_name:name(d.coachId), count:0, sessions:[] }; un[k].count++; un[k].sessions.push({ id:r.id, date:d.date, time:d.time }); } });
+        else { const k = d.clubId+'|'+d.coachId; un[k] = un[k] || { org_id:d.clubId, coach_id:d.coachId, coach_name:name(d.coachId), count:0, sessions:[] }; un[k].count++; un[k].sessions.push({ status:d.status||'planned', past, id:r.id, date:d.date, time:d.time }); } });
     pk.forEach(p => { p.remaining = p.sessions - p.used; p.unbooked = p.sessions - p.used - p.booked;
       p.state = p.used >= p.sessions ? 'finished' : p.end_date && p.end_date < today ? 'expired' : p.start_date > today ? 'upcoming' : 'active'; });
     const el = {}; (T.players||[]).filter(c => c.player_id===pid).forEach(c => { const k = c.org_id+'|'+pid; el[c.org_id] = T.elig && k in T.elig ? T.elig[k] : true; });
-    return { packages:pk, unpackaged:Object.values(un), eligible:el }; }
+    return { packages:pk, unpackaged:Object.values(un), eligible:el, allocated }; }
   function q(table){
     let filters=[], op='select', payload=null, single=false, rng=null;
     const src = table==='docs' ? rows.filter(canRead)
@@ -213,6 +215,13 @@
     mark_thread_read: a => { const r = thRole(a.p_session, a.p_player); let n = 0; (T.msgs||[]).forEach(m => { if (r && m.session_id===a.p_session && m.player_id===a.p_player && !m.read_at && m.from_coach===(r==='player')) { m.read_at = new Date().toISOString(); n++; } }); return ok(n); },
     my_threads: () => { const g = {}; (T.msgs||[]).forEach(m => { const r = thRole(m.session_id, m.player_id); if (!r) return; const k = m.session_id+'|'+m.player_id;
         g[k] = g[k] || { session:m.session_id, player:m.player_id, total:0, unread:0 }; g[k].total++; if (!m.read_at && m.from_coach===(r==='player')) g[k].unread++; }); return ok(Object.values(g)); },
+    allocate_sessions: a => { const sub = (T.subs||[]).find(x => x.id===a.p_sub); if (!sub) return { data:null, error:{ message:'Package not found' } };
+      if (!subsMgr(sub.org)) return { data:null, error:{ message:'Not allowed' } }; const u = usage(sub.player), p = u.packages.find(x => x.id===sub.id);
+      if ((a.p_sessions||[]).length > Math.max(0, p.unbooked)) return { data:null, error:{ message:'This package has only ' + p.unbooked + ' free session(s)' } };
+      T.alloc = T.alloc||{}; a.p_sessions.forEach(id => { T.alloc[id+'|'+sub.player] = sub.id; });
+      if (a.p_extend && sub.end) { const last = rows.filter(r => r.collection==='sessions' && a.p_sessions.includes(r.id)).map(r => r.data.date).sort().pop(); if (last > sub.end) sub.end = last; }
+      T.lastAlloc = { sub:sub.id, sessions:a.p_sessions, extend:a.p_extend }; return ok(usage(sub.player)); },
+    release_session: a => { delete (T.alloc||{})[a.p_session+'|'+a.p_player]; return ok(usage(a.p_player)); },
     my_player_order: () => ok(T.playerOrder||{}),
     set_player_order: a => { T.playerOrder = { ...(T.playerOrder||{}) }; if ((a.p_ids||[]).length) T.playerOrder[a.p_org] = a.p_ids; else delete T.playerOrder[a.p_org]; return ok(null); },
     touch_last_seen: () => { T.touched = (T.touched || 0) + 1; return ok(null); },
