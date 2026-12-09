@@ -364,6 +364,17 @@ const shared = () => {
     if (await pg.evaluate(() => (window.__STUB__.alloc || {})['al2|t1'])) throw new Error('not released'); }, '#trainee-t1');
   await run('alloc-coach-no-button', allocWorld(true), async pg => {
     await pg.waitForTimeout(900); if (await pg.$('[data-act="pkAlloc"]')) throw new Error('coach without permission sees allocate'); }, '#trainee-t1');
+  await run('custom-weeks', (() => { const w = asCoachA({}); w.docs = w.docs.filter(d => d.collection !== 'sessions');
+      w.docs.find(d => d.collection === 'coachplayer' && d.id === 't1@' + COACH_A.id).data.fixedSlots = [{ id: 'f1', day: 2, time: '18:00', duration: 60, location: 'Padel Pro' }]; return w; })(), async pg => {
+    await pg.evaluate(() => document.querySelector('[data-trtab="profile"]')?.click()); await pg.waitForSelector('#gen-weeks');
+    if (!/Will book 4 session/.test(await pg.textContent('[data-wkprev]'))) throw new Error('preview 4: ' + await pg.textContent('[data-wkprev]'));
+    await pg.fill('#gen-weeks', '6'); await pg.waitForTimeout(150);
+    if (!/Will book 6 session/.test(await pg.textContent('[data-wkprev]'))) throw new Error('preview 6');
+    if (!(await pg.getAttribute('[data-wkc]', 'class')).includes('on')) throw new Error('custom chip not on');
+    await pg.click('[data-act="generate"]'); await pg.waitForTimeout(1200);
+    const n = await pg.evaluate(() => window.__STUB__.docs.filter(d => d.collection === 'sessions').length); if (n !== 6) throw new Error('booked ' + n);
+    await pg.click('[data-wk="2"]'); await pg.waitForTimeout(150); if ((await pg.inputValue('#gen-weeks')) !== '2') throw new Error('chip did not set weeks');
+    await pg.fill('#gen-weeks', '99'); await pg.dispatchEvent('#gen-weeks', 'change'); if ((await pg.inputValue('#gen-weeks')) !== '52') throw new Error('not capped at 52'); }, '#trainee-t1');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');
