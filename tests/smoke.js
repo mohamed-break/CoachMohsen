@@ -405,6 +405,31 @@ const shared = () => {
     if (await pg.evaluate(() => window.__STUB__.docs.some(x => x.collection === 'sessions' && x.data.makeupFor))) throw new Error('make-up booked');
     await pg.evaluate(() => { location.hash = 'trainee-t1'; }); await pg.waitForSelector('.subcard'); await pg.waitForTimeout(400);
     if (!/Unbooked compensations/.test(await text(pg))) throw new Error('package card line missing'); }, '#session-cc1');
+  // ---- blocking time cancels sessions ----
+  const BS = (id, tm, tids) => ({ collection: 'sessions', id, data: { id, date: '2030-01-01', time: tm, duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: tids, clubId: 'freelance', coachId: COACH_A.id } });
+  const blkWorld = () => { const w = asCoachA({ extra: [BS('k1', '17:00', ['t1']), BS('k2', '19:00', ['t2']), BS('k3', '23:00', ['t1'])] });
+    w.docs.find(d => d.collection === 'coachplayer' && d.id === 't1@' + COACH_A.id).data.fixedSlots = [{ id: 'f1', day: 2, time: '17:00', duration: 60, location: 'Padel Pro' }];
+    w.docs.push({ collection: 'trainees', id: 't2', data: { id: 't2', name: 'Khalid' } });
+    w.docs.push({ collection: 'coachplayer', id: 't2@' + COACH_A.id, data: { id: 't2@' + COACH_A.id, playerId: 't2', coachId: COACH_A.id, clubId: 'freelance', fixedSlots: [] } });
+    w.players.push({ org_id: 'freelance', player_id: 't2' }); w.enroll.push({ org_id: 'freelance', player_id: 't2', coach_id: COACH_A.id }); return w; };
+  const blkOpen = async pg => { await pg.evaluate(() => document.querySelector('[data-act="newBlock"]').click()); await pg.waitForSelector('#bl-from');
+    await pg.fill('#bl-from', '2030-01-01'); await pg.fill('#bl-start', '16:00'); await pg.fill('#bl-end', '21:00'); await pg.dispatchEvent('#bl-end', 'change'); await pg.waitForSelector('input[name="blS"]'); };
+  const blkSave = async pg => { await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(250); if (await pg.$('.sheet')) await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(900); };
+  const sess = pg => pg.evaluate(() => window.__STUB__.docs.filter(x => x.collection === 'sessions').map(x => x.data));
+  await run('block-cancel-auto', blkWorld(), async pg => {
+    await blkOpen(pg); if ((await pg.$$('input[name="blS"]')).length !== 2) throw new Error('affected sessions');
+    const pv = await pg.textContent('.pv'); if (!/No fixed schedule/.test(pv) || !pv.includes('Khalid')) throw new Error('preview ' + pv);
+    if (!/schedule the compensation/.test(await pg.textContent('.sheet button[type="submit"]'))) throw new Error('button label');
+    await blkSave(pg); const d = await sess(pg); const g = id => d.find(x => x.id === id);
+    if (g('k1').status !== 'cancelled' || g('k2').status !== 'cancelled' || g('k3').status === 'cancelled') throw new Error('statuses ' + d.map(x => x.id + ':' + x.status));
+    const mk = d.filter(x => x.makeupFor === 'k1'); if (mk.length !== 1 || mk[0].date !== '2030-01-08' || mk[0].time !== '17:00') throw new Error('make-up ' + JSON.stringify(mk));
+    if ((g('k2').compLater || []).join() !== 't2' || d.some(x => x.makeupFor === 'k2')) throw new Error('no-schedule player not kept unbooked');
+    if (!(await pg.evaluate(() => window.__STUB__.docs.some(x => x.collection === 'blocks' && x.data.from === '2030-01-01')))) throw new Error('block not saved'); }, '#week');
+  await run('block-cancel-later-and-untick', blkWorld(), async pg => {
+    await blkOpen(pg); await pg.uncheck('input[name="blS"][value="k2"]'); await pg.waitForTimeout(100); await pg.check('#bl-later'); await pg.waitForTimeout(100);
+    await blkSave(pg); const d = await sess(pg); const g = id => d.find(x => x.id === id);
+    if (g('k1').status !== 'cancelled' || g('k2').status === 'cancelled') throw new Error('statuses');
+    if ((g('k1').compLater || []).join() !== 't1' || d.some(x => x.makeupFor)) throw new Error('later ' + JSON.stringify(g('k1'))); }, '#week');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');
