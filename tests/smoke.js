@@ -384,6 +384,27 @@ const shared = () => {
     if ((await pg.getAttribute('th:has([data-usort="email"])', 'aria-sort')) !== 'descending') throw new Error('aria-sort');
     for (const k of ['role', 'player', 'joined', 'last']) { await pg.click(`[data-usort="${k}"]`); await pg.waitForTimeout(80); }
     await pg.click('[data-usort="joined"]'); await pg.waitForTimeout(100); const j = await col(); if (j[0] !== d0[d0.length - 1] && j.length < 2) throw new Error('joined'); }, '#users');
+  // ---- coach cancels with compensation ----
+  const CS = { collection: 'sessions', id: 'cc1', data: { id: 'cc1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } };
+  const ccWorld = () => { const w = withSubs(asCoachA({ extra: [CS] })); w.docs.find(d => d.collection === 'coachplayer' && d.id === 't1@' + COACH_A.id).data.fixedSlots = [{ id: 'f1', day: 2, time: '18:00', duration: 60, location: 'Padel Pro' }];
+    w.subs = [{ ...SUB1, start: '2029-12-01', end: '2030-03-01', sessions: 8 }]; w.orgs[0].settings = { defaultCoach: COACH_A.id, defaultCoachManagesSubs: true }; return w; };
+  await run('coach-cancel-makeup', ccWorld(), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#mk-on');
+    if (!(await pg.isChecked('#mk-later'))) throw new Error('keep-unbooked not the default');
+    await pg.check('#mk-on'); if (!/make-up/i.test(await pg.textContent('.sheet button[type="submit"]'))) throw new Error('button label ' + await pg.textContent('.sheet button[type="submit"]'));
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(300); if (await pg.$('.sheet')) await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(600);
+    const d = await pg.evaluate(() => window.__STUB__.docs.filter(x => x.collection === 'sessions').map(x => x.data));
+    const c = d.find(x => x.id === 'cc1'), m = d.find(x => x.makeupFor === 'cc1');
+    if (c.status !== 'cancelled' || !m || m.date !== '2030-01-08' || m.traineeIds.join() !== 't1' || c.makeupSessionId !== m.id) throw new Error('make-up ' + JSON.stringify({ c, m })); }, '#session-cc1');
+  await run('coach-cancel-keep-unbooked', ccWorld(), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#mk-later');
+    await pg.waitForTimeout(400); if (!/Unbooked sessions in the package/.test(await pg.textContent('.sheet'))) throw new Error('package line missing');
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(300); if (await pg.$('.sheet')) await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(600);
+    const c = await pg.evaluate(() => window.__STUB__.docs.find(x => x.collection === 'sessions' && x.id === 'cc1').data);
+    if (c.status !== 'cancelled' || (c.compLater || []).join() !== 't1') throw new Error('not kept ' + JSON.stringify(c));
+    if (await pg.evaluate(() => window.__STUB__.docs.some(x => x.collection === 'sessions' && x.data.makeupFor))) throw new Error('make-up booked');
+    await pg.evaluate(() => { location.hash = 'trainee-t1'; }); await pg.waitForSelector('.subcard'); await pg.waitForTimeout(400);
+    if (!/Unbooked compensations/.test(await text(pg))) throw new Error('package card line missing'); }, '#session-cc1');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');
@@ -400,6 +421,8 @@ const shared = () => {
     await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(400);
     if ((await newSessions(pg)).length) throw new Error('make-up created although not chosen');
     if ((await pg.evaluate(() => window.__STUB__.docs.find(d => d.collection === 'requests').data.status)) !== 'approved') throw new Error('not approved');
+    const st = await pg.evaluate(() => ({ r: window.__STUB__.docs.find(d => d.collection === 'requests').data, s: window.__STUB__.docs.find(d => d.collection === 'sessions' && d.id === 'mk1').data }));
+    if (st.r.compensation !== 'later' || (st.s.compLater || []).join() !== 't1') throw new Error('compensation not kept for later ' + JSON.stringify(st));
   });
   await run('makeup-manual', (() => { const w = asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }); w.docs.filter(d => d.collection === 'coachplayer' || d.collection === 'trainees').forEach(d => { delete d.data.fixedSlots; });
       w.docs = w.docs.filter(d => !(d.collection === 'sessions' && d.id !== 'mk1')); return w; })(), async pg => {
