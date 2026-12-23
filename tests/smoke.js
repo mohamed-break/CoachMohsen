@@ -430,6 +430,40 @@ const shared = () => {
     await blkSave(pg); const d = await sess(pg); const g = id => d.find(x => x.id === id);
     if (g('k1').status !== 'cancelled' || g('k2').status === 'cancelled') throw new Error('statuses');
     if ((g('k1').compLater || []).join() !== 't1' || d.some(x => x.makeupFor)) throw new Error('later ' + JSON.stringify(g('k1'))); }, '#week');
+  // ---- group sessions: cancel for some players ----
+  const grpWorld = (o = {}) => { const w = asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'g1', data: { id: 'g1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1', 't2'], clubId: 'freelance', coachId: COACH_A.id } }].concat(o.extra || []) });
+    w.docs.push({ collection: 'trainees', id: 't2', data: { id: 't2', name: 'Khalid' } });
+    w.docs.push({ collection: 'coachplayer', id: 't2@' + COACH_A.id, data: { id: 't2@' + COACH_A.id, playerId: 't2', coachId: COACH_A.id, clubId: 'freelance', fixedSlots: o.slots2 || [] } });
+    w.docs.find(d => d.collection === 'coachplayer' && d.id === 't1@' + COACH_A.id).data.fixedSlots = o.slots1 || [];
+    w.players.push({ org_id: 'freelance', player_id: 't2' }); w.enroll.push({ org_id: 'freelance', player_id: 't2', coach_id: COACH_A.id }); return w; };
+  const g1 = pg => pg.evaluate(() => window.__STUB__.docs.find(x => x.collection === 'sessions' && x.id === 'g1').data);
+  const submit2 = async pg => { await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(250); if (await pg.$('.sheet')) await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(700); };
+  await run('group-cancel-some', grpWorld(), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('input[name="csP"]');
+    if ((await pg.$$('input[name="csP"]:checked')).length !== 2) throw new Error('all players should start ticked');
+    await pg.uncheck('input[name="csP"][value="t2"]'); await pg.waitForTimeout(150);
+    if (!/Cancel for 1 player/.test(await pg.textContent('.sheet button[type="submit"]'))) throw new Error('label ' + await pg.textContent('.sheet button[type="submit"]'));
+    await submit2(pg); const g = await g1(pg);
+    if (g.status !== 'planned' || (g.excused || []).join() !== 't1' || (g.compLater || []).join() !== 't1') throw new Error('session ' + JSON.stringify(g));
+    const r = await pg.evaluate(() => (window.__STUB__.docs.find(x => x.collection === 'requests') || {}).data);
+    if (!r || r.status !== 'coachCancelled' || !r.partial || r.playerId !== 't1') throw new Error('request ' + JSON.stringify(r)); }, '#session-g1');
+  await run('group-player-page', (() => { const w = grpWorld(); w.docs.find(x => x.id === 'g1').data.excused = ['t1']; return w; })(), async pg => {
+    await pg.waitForSelector('#trSessions'); await pg.click('[data-trsess="cancelled"]'); await pg.waitForTimeout(150);
+    if (!/Cancelled for this player/.test(await pg.textContent('#trSessions'))) throw new Error('not shown as cancelled for the player'); }, '#trainee-t1');
+  await run('group-cancel-from-player-page', grpWorld(), async pg => {
+    await pg.waitForSelector('#trSessions'); await pg.click('[data-trsess="up"]'); await pg.waitForTimeout(200);
+    await pg.click('#trSessions [data-act="cancelSession"]'); await pg.waitForSelector('input[name="csP"]');
+    const st = await pg.evaluate(() => [...document.querySelectorAll('input[name="csP"]')].map(b => b.value + ':' + b.checked).join());
+    if (st !== 't1:false,t2:true') throw new Error('from the player page only that player: ' + st); }, '#trainee-t2');
+  await run('group-makeup-shared-slot', grpWorld({ slots1: [{ id: 'a', day: 2, time: '18:00', duration: 60, location: 'Padel Pro' }], slots2: [{ id: 'b', day: 2, time: '18:00', duration: 60, location: 'Padel Pro' }, { id: 'c', day: 4, time: '20:00', duration: 60, location: 'Padel Pro' }] }), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#mk-on');
+    await pg.check('#mk-on'); if (!/fixed weekly schedule/i.test(await pg.textContent('#mk-box'))) throw new Error('shared schedule not used');
+    await submit2(pg); const d = await pg.evaluate(() => window.__STUB__.docs.filter(x => x.collection === 'sessions').map(x => x.data));
+    const m = d.find(x => x.makeupFor === 'g1'); if (!m || m.date !== '2030-01-08' || m.time !== '18:00' || m.traineeIds.join() !== 't1,t2') throw new Error('make-up ' + JSON.stringify(m)); }, '#session-g1');
+  await run('cancel-quiet-closes-requests', grpWorld({ extra: [{ collection: 'requests', id: 'g1:' + PLAYER.id, data: { sessionId: 'g1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'x', date: '2030-01-01', time: '18:00' } }] }), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#cs-notify');
+    await pg.uncheck('#cs-notify'); await submit2(pg);
+    const r = await pg.evaluate(() => window.__STUB__.docs.find(x => x.collection === 'requests').data); if (r.status !== 'coachCancelled') throw new Error('pending request left ' + r.status); }, '#session-g1');
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');
