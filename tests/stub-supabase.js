@@ -34,12 +34,12 @@
       list_price:x.listPrice===''?null:+x.listPrice, price:+x.price, price_reason:x.reason||'', pay_status:x.payStatus, paid_amount:x.paid===''?null:+x.paid, pay_method:x.method, notes:x.notes||'',
       created_at:x.created_at||new Date().toISOString(), created_by_name:name(x.created_by), used:0, booked:0, charged:0 }));
     const un = {}, allocated = [];
-    rows.filter(r => r.collection==='sessions' && (r.data.traineeIds||[]).includes(pid) && r.data.status!=='cancelled' && !(r.data.excused||[]).includes(pid))
-      .sort((x,y) => { const ax = !!(T.alloc||{})[x.id+'|'+pid], ay = !!(T.alloc||{})[y.id+'|'+pid]; if (ax !== ay) return ax ? -1 : 1; return (x.data.date+x.data.time) > (y.data.date+y.data.time) ? 1 : -1; }).forEach(r => { const d = r.data, past = d.status==='done' || d.date < today;
+    rows.filter(r => r.collection==='sessions' && (r.data.traineeIds||[]).includes(pid) && ((r.data.chargedFor||[]).includes(pid) || (r.data.status!=='cancelled' && !(r.data.excused||[]).includes(pid))))
+      .sort((x,y) => { const ax = !!(T.alloc||{})[x.id+'|'+pid], ay = !!(T.alloc||{})[y.id+'|'+pid]; if (ax !== ay) return ax ? -1 : 1; return (x.data.date+x.data.time) > (y.data.date+y.data.time) ? 1 : -1; }).forEach(r => { const d = r.data, chg = (d.chargedFor||[]).includes(pid), past = chg || d.status==='done' || d.date < today;
         const al = (T.alloc||{})[r.id+'|'+pid];
         const p = al ? pk.find(p => p.id===al) : pk.find(p => p.coach_id===d.coachId && p.org_id===d.clubId && p.used+p.booked < p.sessions && (!p.end_date || d.date <= p.end_date));
         if (p && al) allocated.push({ session:r.id, package:al });
-        if (p) { if (past) p.used++; else p.booked++; }
+        if (p) { if (past) p.used++; else p.booked++; if (chg) p.charged++; }
         else { const k = d.clubId+'|'+d.coachId; un[k] = un[k] || { org_id:d.clubId, coach_id:d.coachId, coach_name:name(d.coachId), count:0, sessions:[] }; un[k].count++; un[k].sessions.push({ status:d.status||'planned', past, id:r.id, date:d.date, time:d.time }); } });
     pk.forEach(p => { p.remaining = p.sessions - p.used; p.unbooked = p.sessions - p.used - p.booked;
       p.state = p.used >= p.sessions ? 'finished' : p.end_date && p.end_date < today ? 'expired' : p.start_date > today ? 'upcoming' : 'active'; });

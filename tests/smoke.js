@@ -464,6 +464,21 @@ const shared = () => {
     await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#cs-notify');
     await pg.uncheck('#cs-notify'); await submit2(pg);
     const r = await pg.evaluate(() => window.__STUB__.docs.find(x => x.collection === 'requests').data); if (r.status !== 'coachCancelled') throw new Error('pending request left ' + r.status); }, '#session-g1');
+  await run('coach-cancel-charge', ccWorld(), async pg => {
+    await pg.waitForSelector('[data-act="cancelSession"]'); await pg.click('[data-act="cancelSession"]'); await pg.waitForSelector('#mk-charge'); await pg.waitForTimeout(300);
+    await pg.check('#mk-charge'); await pg.waitForTimeout(100);
+    if (!/count from the package/.test(await pg.textContent('.sheet button[type="submit"]'))) throw new Error('label ' + await pg.textContent('.sheet button[type="submit"]'));
+    if (await pg.isHidden('#mk-charge-box')) throw new Error('balance preview hidden');
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(250); if (await pg.$('.sheet')) await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(700);
+    const c = await pg.evaluate(() => window.__STUB__.docs.find(x => x.collection === 'sessions' && x.id === 'cc1').data);
+    if (c.status !== 'cancelled' || (c.chargedFor || []).join() !== 't1' || (c.compLater || []).length) throw new Error('session ' + JSON.stringify(c));
+    await pg.evaluate(() => { location.hash = 'trainee-t1'; }); await pg.waitForSelector('.subcard'); await pg.waitForTimeout(400);
+    if (!/Charged cancellations/.test(await text(pg))) throw new Error('charged line missing on package'); }, '#session-cc1');
+  await run('approve-charge', (() => { const w = withSubs(asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Late', date: '2030-01-01', time: '18:00' } }] })); return w; })(), async pg => {
+    await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-charge'); await pg.waitForTimeout(400);
+    await pg.check('#mk-charge'); if (!/count from the package/.test(await pg.textContent('.sheet button[type="submit"]'))) throw new Error('label');
+    await pg.click('.sheet button[type="submit"]'); await pg.waitForTimeout(600);
+    const r = await pg.evaluate(() => window.__STUB__.docs.find(d => d.collection === 'requests').data); if (r.status !== 'approved' || r.charged !== true) throw new Error('request ' + JSON.stringify(r)); });
   await run('makeup-from-schedule', asCoachA({ linked: true, extra: [{ collection: 'sessions', id: 'mk1', data: { id: 'mk1', date: '2030-01-01', time: '18:00', duration: 60, status: 'planned', location: 'Padel Pro', traineeIds: ['t1'], clubId: 'freelance', coachId: COACH_A.id } }, { collection: 'requests', id: 'mk1:' + PLAYER.id, data: { sessionId: 'mk1', playerUid: PLAYER.id, playerId: 't1', coachId: COACH_A.id, clubId: 'freelance', status: 'pending', reason: 'Travel', date: '2030-01-01', time: '18:00' } }] }), async pg => {
     await pg.click('nav.tabs a[href="#trainees"]'); await pg.waitForSelector('[data-act="approveCancel"]'); await pg.click('[data-act="approveCancel"]'); await pg.waitForSelector('#mk-on');
     if (!(await pg.$eval('#mk-box', e => e.hidden))) throw new Error('make-up options shown before ticking');

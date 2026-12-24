@@ -25,3 +25,10 @@ select pg_temp.ok((select count(*) from public.notifications where user_id = '00
 -- the excused player's session isn't counted against a package
 insert into public.club_players (org_id, player_id) values ('gclub', 'gp1');
 select pg_temp.ok(coalesce((select sum((x ->> 'count')::int) from jsonb_array_elements(public.package_usage('gp1') -> 'unpackaged') x), 0) = 0, 'excused session not counted');
+-- the coach counts a cancelled session from the package (short notice)
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000f0001', false);
+insert into public.subscriptions (org_id, coach_id, player_id, kind, sessions, start_date, end_date, price, pay_status)
+  values ('gclub', '00000000-0000-4000-8000-0000000f0001', 'gp1', 'single', 4, current_date, current_date + 30, 400, 'paid');
+select pg_temp.ok((public.package_usage('gp1') -> 'packages' -> 0 ->> 'used')::int = 0, 'excused session not used');
+update public.docs set data = data || '{"chargedFor":["gp1"]}' where collection = 'sessions' and id = 'gs1';
+select pg_temp.ok((public.package_usage('gp1') -> 'packages' -> 0 ->> 'used')::int = 1 and (public.package_usage('gp1') -> 'packages' -> 0 ->> 'charged')::int = 1, 'charged cancellation counted');
